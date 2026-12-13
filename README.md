@@ -1,4 +1,4 @@
-# Skill Evaluator
+# Skill Evaluator [WIP]
 
 A lightweight workflow for evaluating agent skills against a qualitative
 golden dataset.
