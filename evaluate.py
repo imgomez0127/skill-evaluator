@@ -5,6 +5,7 @@ Exports thoughts, tool calls, and the final output prompt.
 """
 
 import argparse
+from collections.abc import Mapping, Sequence
 import json
 import subprocess
 import sys
@@ -15,12 +16,25 @@ DEFAULT_BRAIN_DIR = Path.home() / ".gemini" / "antigravity-cli" / "brain"
 
 
 def read_prompt(prompt_arg: str | None, prompt_file: Path | None) -> str:
-    """Resolve the prompt from CLI arg, file, or stdin."""
+    """Resolve the prompt from CLI arg, file, or stdin.
+
+    Args:
+        prompt_arg: Positional argument representing the prompt
+        prompt_file: File path to the prompt.
+
+    Returns:
+        Prompt that the agent will evaluate.
+
+    Raises:
+        ValueError: If no valid prompt is provided either through stdin, or
+            file arguments.
+    """
     if prompt_file is not None and prompt_file.is_file():
         return prompt_file.read_text(encoding="utf-8").strip()
     if prompt_arg is not None and prompt_arg != "-":
         return prompt_arg.strip()
     # Checks if stdin is an interactive terminal.
+    # If not then assume that the inputs are piped through stdin.
     if not sys.stdin.isatty():
         text = sys.stdin.read().strip()
         if text:
@@ -73,12 +87,12 @@ def run_antigravity(
     return proc.stdout
 
 
-def parse_agent_output(agent_output: str) -> tuple[str, str]:
-    """Parse agent output from agent harness."""
+def get_conversation(agent_output: str) -> str:
+    """Get conversation Id from the agent output stream."""
     conversation_id = ""
-    final_response = ""
     for raw_line in agent_output.splitlines():
         line = raw_line.strip()
+
         if not line:
             continue
         try:
@@ -93,14 +107,13 @@ def parse_agent_output(agent_output: str) -> tuple[str, str]:
             result_obj = event.get("result") or {}
             if not conversation_id:
                 conversation_id = result_obj.get("conversation_id")
-            final_response = result_obj.get("response", "")
 
     if not conversation_id:
         raise RuntimeError(
             "Could not find conversation_id in agy stream-json output."
         )
 
-    return conversation_id, final_response
+    return conversation_id
 
 
 def format_tool_args(args: Any) -> list[str]:
@@ -128,48 +141,67 @@ def format_tool_args(args: Any) -> list[str]:
     return [str(args)]
 
 
+def format_agent_action(
+        agent_action: Mapping[str, Any]
+) -> Sequence[Mapping[str, Any]]:
+    """Format antigravity agent action into file output representation."""
+    formatted_agent_action = []
+    if agent_action.get("type") != "PLANNER_RESPONSE":
+        return formatted_agent_action
+    thought = agent_action.get("thinking", "")
+    tool_calls = agent_action.get("tool_calls", [])
+    content = agent_action.get("content")
+    if isinstance(thought, str):
+        formatted_agent_action.append(
+            {"event": "thought", "payload": thought.strip()}
+        )
+    if isinstance(tool_calls, list):
+        for tool_call in tool_calls:
+            formatted_agent_action.append(
+                {
+                    "event": "tool_call",
+                    "payload": {
+                        "tool": tool_call.get("name", ""),
+                        "args": format_tool_args(tool_call.get("args"))
+                    }
+                }
+            )
+    if isinstance(content, str):
+        formatted_agent_action.append(
+            {"event": "content", "payload": content.strip()}
+        )
+    return formatted_agent_action
+
+
 def extract_events_from_transcript(
     transcript_path: Path,
     final_response: str = "",
-) -> list[dict[str, Any]]:
-    """Extract thought, tool_call, and done events from a transcript."""
+) -> Sequence[Mapping[str, Any]]:
+    """Extract thought, tool_call, and content events from a transcript.
+
+    Args:
+        transcript_path: Path to the conversation transcript directory.
+        final_response: Pre-parsed final responsed from the agent.
+
+    Returns:
+        Output response JSONs from the agent harness.
+    """
     events: list[dict[str, Any]] = []
-    last_content = ""
-
     with transcript_path.open("r", encoding="utf-8") as f:
-        for raw_line in f:
-            line = raw_line.strip()
-            if not line:
-                continue
-            step = json.loads(line)
-            if step.get("type") != "PLANNER_RESPONSE":
-                continue
-
-            thinking = (step.get("thinking") or "").strip()
-            if thinking:
-                events.append({"event": "thought", "payload": thinking})
-
-            for tc in step.get("tool_calls") or []:
-                events.append(
-                    {
-                        "event": "tool_call",
-                        "payload": {
-                            "tool": tc.get("name", ""),
-                            "args": format_tool_args(tc.get("args")),
-                        },
-                    }
-                )
-
-            content = step.get("content")
-            if isinstance(content, str) and content.strip():
-                last_content = content
-
-    done_text = (final_response or last_content).strip()
-    events.append({"event": "done", "payload": done_text})
+        agent_transcript = f.readlines()
+    for line in agent_transcript:
+        line = line.strip()
+        agent_action = {}
+        if line:
+            agent_action = json.loads(line)
+        agent_action = format_agent_action(agent_action)
+        events.extend(agent_action)
+    if final_response:
+        events.append({"event": "content", "payload": final_response})
     return events
 
 
-def write_jsonl(events: list[dict[str, Any]], output_path: Path) -> None:
+def write_jsonl(events: Sequence[Mapping[str, Any]], output_path: Path) -> None:
     """Write compact JSONL (no extra whitespace) to `output_path`."""
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -273,7 +305,7 @@ def main() -> None:
         skip_permissions=args.dangerously_skip_permissions,
     )
 
-    conversation_id, final_response = parse_agent_output(agent_response)
+    conversation_id = get_conversation(agent_response)
 
     transcript_path = (
         args.brain_dir
@@ -285,16 +317,14 @@ def main() -> None:
     if not transcript_path.is_file():
         raise FileNotFoundError(f"Transcript not found: {transcript_path}")
 
-    events = extract_events_from_transcript(
-        transcript_path, final_response=final_response
-    )
+    events = extract_events_from_transcript(transcript_path)
     write_jsonl(events, args.output)
 
     thought_count = sum(1 for e in events if e["event"] == "thought")
     tool_count = sum(1 for e in events if e["event"] == "tool_call")
     print(
         f"Conversation {conversation_id}: wrote {len(events)} events "
-        f"({thought_count} thoughts, {tool_count} tool_calls, 1 done) "
+        f"({thought_count} thoughts, {tool_count} tool_calls) "
         f"to {args.output}"
     )
 
