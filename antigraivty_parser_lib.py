@@ -1,0 +1,121 @@
+#!/usr/bin/env python3
+"""Library module for parsing antigravity outputs"""
+from collections.abc import Mapping, Sequence
+import json
+from pathlib import Path
+from typing import Any
+
+
+def get_conversation(agent_output: str) -> str:
+    """Get conversation Id from the agent output stream."""
+    conversation_id = ""
+    for raw_line in agent_output.splitlines():
+        line = raw_line.strip()
+
+        if not line:
+            continue
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+
+        if not conversation_id:
+            conversation_id = event.get("conversation_id", "")
+
+        if event.get("event") == "result":
+            result_obj = event.get("result") or {}
+            if not conversation_id:
+                conversation_id = result_obj.get("conversation_id")
+
+    if not conversation_id:
+        raise RuntimeError(
+            "Could not find conversation_id in agy stream-json output."
+        )
+
+    return conversation_id
+
+
+def format_tool_args(args: Any) -> list[str]:
+    """Convert tool call arguments into a compact list of strings."""
+    if isinstance(args, dict):
+        formatted: list[str] = []
+        for key, value in args.items():
+            if isinstance(value, str):
+                formatted.append(f"{key}={value}")
+            else:
+                compact = json.dumps(
+                    value, separators=(",", ":"), ensure_ascii=False
+                )
+                formatted.append(f"{key}={compact}")
+        return formatted
+    if isinstance(args, list):
+        return [
+            item
+            if isinstance(item, str)
+            else json.dumps(item, separators=(",", ":"), ensure_ascii=False)
+            for item in args
+        ]
+    if args is None:
+        return []
+    return [str(args)]
+
+
+def format_agent_action(
+        agent_action: Mapping[str, Any]
+) -> Sequence[Mapping[str, Any]]:
+    """Format antigravity agent action into file output representation."""
+    formatted_agent_action = []
+    if agent_action.get("type") != "PLANNER_RESPONSE":
+        return formatted_agent_action
+    thought = agent_action.get("thinking", "")
+    tool_calls = agent_action.get("tool_calls", [])
+    content = agent_action.get("content")
+    if isinstance(thought, str):
+        formatted_agent_action.append(
+            {"event": "thought", "payload": thought.strip()}
+        )
+    if isinstance(tool_calls, list):
+        for tool_call in tool_calls:
+            formatted_agent_action.append(
+                {
+                    "event": "tool_call",
+                    "payload": {
+                        "tool": tool_call.get("name", ""),
+                        "args": format_tool_args(tool_call.get("args"))
+                    }
+                }
+            )
+    if isinstance(content, str):
+        formatted_agent_action.append(
+            {"event": "content", "payload": content.strip()}
+        )
+    return formatted_agent_action
+
+
+def extract_events_from_transcript(
+    transcript_path: Path,
+    final_response: str = "",
+) -> Sequence[Mapping[str, Any]]:
+    """Extract thought, tool_call, and content events from a transcript.
+
+    Args:
+        transcript_path: Path to the conversation transcript directory.
+        final_response: Pre-parsed final responsed from the agent.
+
+    Returns:
+        Output response JSONs from the agent harness.
+    """
+    events: list[dict[str, Any]] = []
+    with transcript_path.open("r", encoding="utf-8") as f:
+        agent_transcript = f.readlines()
+    for line in agent_transcript:
+        line = line.strip()
+        agent_action = {}
+        if line:
+            agent_action = json.loads(line)
+        agent_action = format_agent_action(agent_action)
+        events.extend(agent_action)
+    if final_response:
+        events.append({"event": "content", "payload": final_response})
+    return events
+
