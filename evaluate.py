@@ -9,6 +9,7 @@ from collections.abc import Mapping, Sequence
 import json
 import subprocess
 from pathlib import Path
+import sys
 from typing import Any
 
 import antigravity_parser_lib
