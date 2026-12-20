@@ -5,12 +5,11 @@ Exports thoughts, tool calls, and the final output prompt.
 """
 
 import argparse
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 import json
 import subprocess
 from pathlib import Path
 import sys
-from typing import Any
 
 import antigravity_parser_lib
 
@@ -91,13 +90,23 @@ def run_antigravity(
 
 
 def write_jsonl(
-        events: Sequence[Mapping[str, Any]], output_path: Path
+    events: Sequence[antigravity_parser_lib.AgentAction],
+    output_path: Path,
 ) -> None:
-    """Write compact JSONL (no extra whitespace) to `output_path`."""
+    """Serialize `AgentAction` records and write compact JSONL to disk.
+
+    Args:
+      events: Sequence of `AgentAction` records to serialize.
+      output_path: Destination JSONL file path.
+    """
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
     output_jsons = [
-        json.dumps(record, separators=(",", ":"), ensure_ascii=False)
+        json.dumps(
+            antigravity_parser_lib.serialize_action(record),
+            separators=(",", ":"),
+            ensure_ascii=False,
+        )
         for record in events
     ]
 
@@ -179,40 +188,58 @@ def parse_args() -> argparse.Namespace:
         default=_DEFAULT_BRAIN_DIR,
         help=f"Antigravity brain directory (default: {_DEFAULT_BRAIN_DIR}).",
     )
+    parser.add_argument(
+        "--saved_conversations",
+        type=Path,
+        default="",
+        help="Path to a directory that has saved serialzied conversations.",
+    )
     return parser.parse_args()
 
 
 def main() -> None:
     args = parse_args()
-    prompt = read_prompt(args.prompt, args.prompt_file)
 
-    agent_response = run_antigravity(
-        prompt,
-        cwd=args.cwd,
-        model=args.model,
-        effort=args.effort,
-        print_timeout=args.print_timeout,
-        sandbox=args.sandbox,
-        skip_permissions=args.dangerously_skip_permissions,
-    )
+    if args.saved_conversations:
+        conversations = antigravity_parser_lib.read_conversations(
+            args.saved_conversations
+        )
+    else:
+        prompt = read_prompt(args.prompt, args.prompt_file)
 
-    conversation_id = antigravity_parser_lib.get_conversation(agent_response)
+        agent_response = run_antigravity(
+            prompt,
+            cwd=args.cwd,
+            model=args.model,
+            effort=args.effort,
+            print_timeout=args.print_timeout,
+            sandbox=args.sandbox,
+            skip_permissions=args.dangerously_skip_permissions,
+        )
 
-    transcript_path = (
-        args.brain_dir
-        / conversation_id
-        / ".system_generated"
-        / "logs"
-        / "transcript_full.jsonl"
-    )
-    if not transcript_path.is_file():
-        raise FileNotFoundError(f"Transcript not found: {transcript_path}")
+        conversation_id = antigravity_parser_lib.get_conversation(
+            agent_response
+        )
 
-    events = antigravity_parser_lib.extract_events_from_transcript(
-        transcript_path
-    )
+        transcript_path = (
+            args.brain_dir
+            / conversation_id
+            / ".system_generated"
+            / "logs"
+            / "transcript_full.jsonl"
+        )
+        if not transcript_path.is_file():
+            raise FileNotFoundError(f"Transcript not found: {transcript_path}")
 
-    write_jsonl(events, args.output)
+        events = antigravity_parser_lib.extract_events_from_transcript(
+            transcript_path
+        )
+
+        write_jsonl(events, args.output)
+
+        read_conversations = antigravity_parser_lib.read_conversations(
+            args.output
+        )
 
 
 if __name__ == "__main__":
