@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run a prompt through `agy` and export events as compact JSONL.
+"""Run a prompt through `agent harness` and export events as compact JSONL.
 
 Exports thoughts, tool calls, and the final output prompt.
 """
@@ -59,7 +59,7 @@ def run_antigravity(
 ) -> str:
     """Run the prompt through antigravity to get the agent harness output."""
     cmd = [
-        "agy",
+        "agent harness",
         "-p",
         prompt,
         "--output-format",
@@ -118,15 +118,16 @@ def parse_args() -> argparse.Namespace:
     """Parse arguments from command line."""
     parser = argparse.ArgumentParser(
         description=(
-            "Pipe a prompt into `agy` and save thoughts, tool calls, and final"
-            " output to compact JSONL."
+            "Script for evaluating agent conversations base on user "
+            "criteria, by sending it to an LLM-judge."
         )
     )
     parser.add_argument(
         "prompt",
         nargs="?",
         help=(
-            "Prompt text to send to agy (omit or pass '-' to read from stdin)."
+            "Prompt text to send to agent harness (omit or pass '-' to read "
+            "from stdin)."
         ),
     )
     parser.add_argument(
@@ -149,13 +150,13 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--cwd",
         type=Path,
-        help="Working directory for the agy subprocess.",
+        help="Working directory for the agent harness subprocess.",
     )
     parser.add_argument(
         "--model",
         default="gemini-4-neon-high",
         help=(
-            "Model override passed to agy --model"
+            "Model override passed to agent harness --model"
             " (default: gemini-4-neon-high)."
         ),
     )
@@ -164,23 +165,24 @@ def parse_args() -> argparse.Namespace:
         choices=["none", "low", "medium", "high", "xhigh", "max"],
         default="high",
         help=(
-            "Optional reasoning effort passed to agy --effort (default: high)."
+            "Optional reasoning effort passed to agent harness --effort "
+            "(default: high)."
         ),
     )
     parser.add_argument(
         "--print-timeout",
         default="5m",
-        help="Timeout passed to agy --print-timeout (default: 5m).",
+        help="Timeout passed to agent harness --print-timeout (default: 5m).",
     )
     parser.add_argument(
         "--sandbox",
         action="store_true",
-        help="Pass --sandbox to agy.",
+        help="Pass --sandbox to agent harness.",
     )
     parser.add_argument(
         "--dangerously-skip-permissions",
         action="store_true",
-        help="Pass --dangerously-skip-permissions to agy.",
+        help="Flag to pass skipped permissions to agent harness.",
     )
     parser.add_argument(
         "--brain-dir",
