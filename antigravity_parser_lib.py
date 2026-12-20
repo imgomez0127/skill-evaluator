@@ -22,20 +22,47 @@ class AgentAction:
     action_type: ActionType
     payload: str | Mapping[str, Any]
 
+_AGENT_ACTION_FROM_SERIALIZED = {
+    "tool_calls": ActionType.TOOL_CALL,
+    "thought": ActionType.THOUGHT,
+    "content": ActionType.RESPONSE,
+}
+
+_SERIALIZED_AGENT_ACTION = {
+    value: key for key, value in _AGENT_ACTION_FROM_SERIALIZED.items()
+}
+
 
 def parse_action(action: Mapping[Any]) -> AgentAction:
-    if action.get("event") is None or action.get("payload") is None:
-        raise ValueError(f"Improperly encoded action {action}")
-    match action.get("event"):
-        case "thought":
-            action_type = ActionType.THOUGHT
-        case "tool_calls":
-            action_type = ActionType.TOOL_CALL
-        case "content":
-            action_type = ActionType.RESPONSE
-        case _:
-            raise ValueError("Invalid Action Type")
-    return AgentAction(action_type, action.get("payload"))
+    """Parse agent action for saved json.
+
+    Args:
+        action: JSON representation of the agent action.
+    Returns:
+        Returns `AgentAction` representation of the JSON serialized agent
+        action.
+    Raise
+        ValueError: If the serialized `action` does not have an agent_action
+            or a payload
+    """
+    if _AGENT_ACTION_FROM_SERIALIZED.get(action.get("agent_action")) is None:
+        raise ValueError(f"Improperly encoded event: {action}")
+    if action.get("payload") is None:
+        raise ValueError(f"Improperly encoded action type: {action}")
+
+    return AgentAction(
+        _AGENT_ACTION_FROM_SERIALIZED.get(action.get("agent_action")),
+        action.get("payload")
+    )
+
+
+def serialize_action(action: AgentAction) -> Mapping[Any]:
+    """Serialize agent action into a JSON representation."""
+    return {
+        "agent_action": _SERIALIZED_AGENT_ACTION.get(action.action_type),
+        "payload": action.payload
+    }
+
 
 
 def get_conversation(agent_output: str) -> str:
@@ -54,7 +81,7 @@ def get_conversation(agent_output: str) -> str:
         if not conversation_id:
             conversation_id = event.get("conversation_id", "")
 
-        if event.get("event") == "result":
+        if event.get("agent_action") == "result":
             result_obj = event.get("result") or {}
             if not conversation_id:
                 conversation_id = result_obj.get("conversation_id")
@@ -104,13 +131,13 @@ def format_agent_action(
     content = agent_action.get("content")
     if isinstance(thought, str):
         formatted_agent_action.append(
-            {"event": "thought", "payload": thought.strip()}
+            {"agent_action": "thought", "payload": thought.strip()}
         )
     if isinstance(tool_calls, list):
         for tool_call in tool_calls:
             formatted_agent_action.append(
                 {
-                    "event": "tool_call",
+                    "agent_action": "tool_call",
                     "payload": {
                         "tool": tool_call.get("name", ""),
                         "args": format_tool_args(tool_call.get("args"))
@@ -119,7 +146,7 @@ def format_agent_action(
             )
     if isinstance(content, str):
         formatted_agent_action.append(
-            {"event": "content", "payload": content.strip()}
+            {"agent_action": "content", "payload": content.strip()}
         )
     return formatted_agent_action
 
@@ -148,6 +175,6 @@ def extract_events_from_transcript(
         agent_action = format_agent_action(agent_action)
         events.extend(agent_action)
     if final_response:
-        events.append({"event": "content", "payload": final_response})
+        events.append({"agent_action": "content", "payload": final_response})
     return events
 
