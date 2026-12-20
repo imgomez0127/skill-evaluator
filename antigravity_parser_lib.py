@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Library module for parsing antigravity outputs"""
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 import dataclasses
 import enum
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, TextIO
 
 
 class ActionType(enum.Enum):
@@ -21,6 +21,7 @@ class AgentAction:
     """Data type to represent an Agent Action"""
     action_type: ActionType
     payload: str | Mapping[str, Any]
+
 
 _AGENT_ACTION_FROM_SERIALIZED = {
     "tool_calls": ActionType.TOOL_CALL,
@@ -63,6 +64,15 @@ def serialize_action(action: AgentAction) -> Mapping[Any]:
         "payload": action.payload
     }
 
+
+def read_saved_transcript(
+        saved_transcript: Sequence[Mapping[Any]],
+        file_reader: Callable[..., TextIO]
+) -> Sequence[AgentAction]:
+    """Parses the actions from the serialized agent actions."""
+    with file_reader(saved_transcript, "r") as f:
+        serialized_actions = f.readlines()
+    return [parse_action(action) for action in serialized_actions]
 
 
 def get_conversation(agent_output: str) -> str:
