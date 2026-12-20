@@ -1,9 +1,41 @@
 #!/usr/bin/env python3
 """Library module for parsing antigravity outputs"""
 from collections.abc import Mapping, Sequence
+import dataclasses
+import enum
 import json
 from pathlib import Path
 from typing import Any
+
+
+class ActionType(enum.Enum):
+    """The category of agent action."""
+    UNKNOWN = 0
+    TOOL_CALL = 1
+    THOUGHT = 2
+    RESPONSE = 3
+
+
+@dataclasses.dataclass
+class AgentAction:
+    """Data type to represent an Agent Action"""
+    action_type: ActionType
+    payload: str | Mapping[str, Any]
+
+
+def parse_action(action: Mapping[Any]) -> AgentAction:
+    if action.get("event") is None or action.get("payload") is None:
+        raise ValueError(f"Improperly encoded action {action}")
+    match action.get("event"):
+        case "thought":
+            action_type = ActionType.THOUGHT
+        case "tool_calls":
+            action_type = ActionType.TOOL_CALL
+        case "content":
+            action_type = ActionType.RESPONSE
+        case _:
+            raise ValueError("Invalid Action Type")
+    return AgentAction(action_type, action.get("payload"))
 
 
 def get_conversation(agent_output: str) -> str:
