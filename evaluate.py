@@ -90,16 +90,19 @@ def run_antigravity(
 
 
 def write_jsonl(
+    expectation_name: str,
+    output_dir: Path,
     events: Sequence[antigravity_parser_lib.AgentAction],
-    output_path: Path,
 ) -> None:
-    """Serialize `AgentAction` records and write compact JSONL to disk.
+    """Serialize `AgentAction` records to `<output_dir>/<expectation>.jsonl`.
 
     Args:
+      expectation_name: Base name for the output JSONL file (without `.jsonl`).
+      output_dir: Destination directory for serialized transcript files.
       events: Sequence of `AgentAction` records to serialize.
-      output_path: Destination JSONL file path.
     """
-    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    output_path = output_dir / f"{expectation_name}.jsonl"
 
     output_jsons = [
         json.dumps(
@@ -144,8 +147,11 @@ def parse_args() -> argparse.Namespace:
         "-o",
         "--output",
         type=Path,
-        default=Path("eval_output.jsonl"),
-        help="Destination JSONL file path (default: eval_output.jsonl).",
+        default=Path("eval_output"),
+        help=(
+            "Destination directory for serialized JSONL transcripts"
+            " (default: eval_output)."
+        ),
     )
     parser.add_argument(
         "--cwd",
@@ -204,7 +210,8 @@ def main() -> None:
 
     if args.saved_conversations:
         conversations = antigravity_parser_lib.read_conversations(
-            args.saved_conversations
+            args.saved_conversations,
+            open,
         )
     else:
         prompt = read_prompt(args.prompt, args.prompt_file)
@@ -237,10 +244,12 @@ def main() -> None:
             transcript_path
         )
 
-        write_jsonl(events, args.output)
+        # TODO: Replace placeholder with pulling data from expectations.
+        write_jsonl("placeholder", args.output, events)
 
-        read_conversations = antigravity_parser_lib.read_conversations(
-            args.output
+        conversations = antigravity_parser_lib.read_conversations(
+            args.output,
+            open,
         )
 
 
